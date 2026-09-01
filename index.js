@@ -1,6 +1,6 @@
 require('dotenv').config();
 
-const { Telegraf } = require('telegraf');
+const { Telegraf, TelegramError } = require('telegraf');
 const { extractVideoId, fetchTranscriptText } = require('./lib/youtube');
 const { summarizeTranscript, SummarizeError } = require('./lib/summarize');
 
@@ -136,8 +136,32 @@ bot.on('text', async (ctx) => {
   }
 });
 
-bot.launch();
-console.log('Бот запущено.');
+// bot.launch() rejects (rather than retrying) on a 409 Conflict — Telegram still
+// treats the previous long-poll connection as active for a short while after a
+// redeploy kills the old process. Left unhandled, that rejection would crash the
+// whole container, which Railway then restarts into the same conflict again.
+// Retry with a short backoff instead; the stale connection clears within ~50s.
+const LAUNCH_RETRY_DELAY_MS = 5000;
+const MAX_LAUNCH_RETRIES = 15;
+
+async function launchBot(attempt = 1) {
+  try {
+    await bot.launch({}, () => console.log('Бот запущено.'));
+  } catch (error) {
+    const isConflict = error instanceof TelegramError && error.response?.error_code === 409;
+    if (isConflict && attempt <= MAX_LAUNCH_RETRIES) {
+      console.error(
+        `Конфлікт із попереднім інстансом бота під час запуску (спроба ${attempt}/${MAX_LAUNCH_RETRIES}), повтор через ${LAUNCH_RETRY_DELAY_MS / 1000}с...`
+      );
+      await new Promise((resolve) => setTimeout(resolve, LAUNCH_RETRY_DELAY_MS));
+      return launchBot(attempt + 1);
+    }
+    console.error('Не вдалося запустити бота:', error.message || error);
+    process.exit(1);
+  }
+}
+
+launchBot();
 
 process.once('SIGINT', () => bot.stop('SIGINT'));
 process.once('SIGTERM', () => bot.stop('SIGTERM'));
