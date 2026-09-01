@@ -2,7 +2,7 @@ require('dotenv').config();
 
 const { Telegraf } = require('telegraf');
 const { extractVideoId, fetchTranscriptText } = require('./lib/youtube');
-const { summarizeTranscript } = require('./lib/summarize');
+const { summarizeTranscript, SummarizeError } = require('./lib/summarize');
 
 const { BOT_TOKEN, ANTHROPIC_API_KEY } = process.env;
 
@@ -15,7 +15,17 @@ if (!ANTHROPIC_API_KEY) {
   process.exit(1);
 }
 
-const bot = new Telegraf(BOT_TOKEN);
+// Long videos can legitimately take several minutes to process (many chunks,
+// hierarchical reduce). Telegraf's own default handlerTimeout (90s) would abort
+// the whole update — and its default error handler rethrows, crashing the process.
+// We bound individual Claude calls ourselves (see lib/summarize.js), so disable
+// Telegraf's outer timeout and rely on our own error handling instead.
+const bot = new Telegraf(BOT_TOKEN, { handlerTimeout: Infinity });
+
+// Safety net: never let an error from processing one update crash the whole bot.
+bot.catch((error, ctx) => {
+  console.error(`Необроблена помилка під час обробки апдейту ${ctx.update.update_id}:`, error.message || error);
+});
 
 const TELEGRAM_MESSAGE_LIMIT = 4096;
 
@@ -91,13 +101,38 @@ bot.on('text', async (ctx) => {
       await ctx.sendChatAction('typing');
     };
 
-    const { summary } = await summarizeTranscript(transcriptText, { onProgress, onReduceStart });
+    const onReduceProgress = async (level, current, total) => {
+      await ctx.telegram.editMessageText(
+        ctx.chat.id,
+        statusMessage.message_id,
+        undefined,
+        `Об'єдную підсумки: рівень ${level + 1}, група ${current} з ${total}...`
+      );
+      await ctx.sendChatAction('typing');
+    };
+
+    const onLargeVideo = async (chunkCount, estimatedMinutes) => {
+      await ctx.reply(
+        `Це дуже довге відео (${chunkCount} частин транскрипту), обробка займе приблизно ${estimatedMinutes} хв. Продовжую...`
+      );
+    };
+
+    const { summary } = await summarizeTranscript(transcriptText, {
+      onProgress,
+      onReduceStart,
+      onReduceProgress,
+      onLargeVideo,
+    });
 
     await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined, 'Готово! Ось підсумок:');
     await sendLongMessage(ctx, summary);
   } catch (error) {
-    console.error('Помилка під час звернення до Claude API:', error.message || error);
-    await ctx.reply('Сталася помилка під час генерації підсумку. Спробуй, будь ласка, ще раз трохи пізніше.');
+    console.error('Помилка під час генерації підсумку:', error.message || error);
+    const details =
+      error instanceof SummarizeError
+        ? error.message
+        : 'Сталася непередбачена помилка. Спробуй, будь ласка, ще раз трохи пізніше.';
+    await ctx.reply(`Не вдалося завершити підсумок цього відео. ${details}`);
   }
 });
 
