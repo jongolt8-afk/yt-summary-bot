@@ -17,7 +17,8 @@ Telegram-бот: приймає посилання на YouTube-відео, ді
 - `lib/youtube.js` — `extractVideoId(text)` (регулярка під watch/shorts/embed/live/youtu.be), `fetchTranscriptText(videoId)` (бере субтитри з Supadata одним текстовим блоком, чекає асинхронне завдання), `TranscriptError` (зрозуміла користувачу причина збою).
 - `lib/summarize.js` — вся логіка звернень до Claude: single-pass підсумок для коротких транскриптів, map-reduce (з ієрархічним reduce) для довгих. Єдина точка виклику Claude (`callClaude`), класифікація помилок (`SummarizeError`).
 - `package.json` — залежності, `npm start` → `node index.js`.
-- `.env` / `.env.example` — `BOT_TOKEN`, `ANTHROPIC_API_KEY`, `SUPADATA_API_KEY`.
+- `.env` / `.env.example` — `BOT_TOKEN`, `ANTHROPIC_API_KEY`, `SUPADATA_API_KEY`, `PROJECTS_CONTEXT`.
+- `test/summarize.test.js` — тест, що без опису проєктів поради не запитуються.
 - `test/youtube.test.js` — тести отримання субтитрів.
 
 ## Потік обробки
@@ -28,7 +29,7 @@ Telegram-бот: приймає посилання на YouTube-відео, ді
    - текст ≤ 60000 символів (`SINGLE_PASS_MAX_CHARS`) → один виклик Claude із `SYSTEM_PROMPT`, готово.
    - довший → `splitIntoChunks` ріже на шматки по 45000 символів з overlap 2000 (`CHUNK_SIZE`/`CHUNK_OVERLAP`), кожен шматок окремо підсумовується (map, `CHUNK_SYSTEM_PROMPT`); якщо шматків > 20 — користувача попереджають про орієнтовний час обробки.
    - проміжні підсумки зводяться в один через `reduceSummaries`: якщо їх ≤ 6 — один запит-об'єднання; якщо більше — групами по 4 (`REDUCE_GROUP_SIZE`), рекурсивно, поки не залишиться один підсумок (ієрархічний reduce).
-4. Готовий підсумок ріжеться на шматки по 4096 символів (`sendLongMessage`) і надсилається користувачу.
+4. Готовий підсумок ріжеться на шматки по 4096 символів (`sendLongMessage`) і надсилається користувачу. Якщо задано `PROJECTS_CONTEXT`, далі `sendAdvice` окремим повідомленням шле блок «Що взяти» (`adviseForProjects`, окремий виклик Claude по готовому підсумку). Збій тут лише пишеться в лог.
 5. Прогрес кожного етапу (обробка частини N з M, об'єднання рівня K) редагує одне статусне повідомлення замість спаму нових.
 
 ## Команди бота
@@ -39,7 +40,7 @@ Telegram-бот: приймає посилання на YouTube-відео, ді
 ## Запуск / тести / деплой
 
 - Локально: `.env` з `BOT_TOKEN`, `ANTHROPIC_API_KEY`, `SUPADATA_API_KEY`, потім `npm install && npm start`.
-- Тести: `npm test` (`node --test`), 6 кейсів.
+- Тести: `npm test` (`node --test`), 7 кейсів.
 - Деплой: Railway, автодеплой на кожен push у `main`. Проєкт/сервіс **yt-summary-bot**, environment **production**, регіон `ams`. CLI залінкований локально — `npx railway status`, `npx railway logs`, `npx railway deployment list`, `npx railway variables`. Без persistent storage — бот stateless.
 
 ## Змінні середовища
@@ -47,6 +48,7 @@ Telegram-бот: приймає посилання на YouTube-відео, ді
 - `BOT_TOKEN` — токен Telegram-бота. Обов'язковий, без нього процес падає при старті.
 - `ANTHROPIC_API_KEY` — ключ Claude API. Обов'язковий, без нього процес падає при старті.
 - `SUPADATA_API_KEY` — ключ supadata.ai. Без нього бот стартує, але на кожне відео відповідає, що ключ не доданий.
+- `PROJECTS_CONTEXT` — необов'язковий опис проєктів власника для блоку «Що взяти». Тримається у змінній, а не в коді, бо репозиторій публічний. Без нього блоку немає.
 
 ## Прийняті рішення
 

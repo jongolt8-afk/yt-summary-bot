@@ -2,9 +2,9 @@ require('dotenv').config();
 
 const { Telegraf, TelegramError } = require('telegraf');
 const { extractVideoId, fetchTranscriptText, TranscriptError } = require('./lib/youtube');
-const { summarizeTranscript, SummarizeError } = require('./lib/summarize');
+const { summarizeTranscript, adviseForProjects, SummarizeError } = require('./lib/summarize');
 
-const { BOT_TOKEN, ANTHROPIC_API_KEY } = process.env;
+const { BOT_TOKEN, ANTHROPIC_API_KEY, PROJECTS_CONTEXT } = process.env;
 
 if (!BOT_TOKEN) {
   console.error('Помилка: змінна середовища BOT_TOKEN не задана.');
@@ -32,6 +32,16 @@ const TELEGRAM_MESSAGE_LIMIT = 4096;
 async function sendLongMessage(ctx, text) {
   for (let i = 0; i < text.length; i += TELEGRAM_MESSAGE_LIMIT) {
     await ctx.reply(text.slice(i, i + TELEGRAM_MESSAGE_LIMIT));
+  }
+}
+
+// The summary is already delivered at this point, so a failure here is only logged.
+async function sendAdvice(ctx, summary) {
+  try {
+    const advice = await adviseForProjects(summary, PROJECTS_CONTEXT);
+    if (advice) await sendLongMessage(ctx, `Що взяти:\n\n${advice}`);
+  } catch (error) {
+    console.error('Не вдалося скласти поради:', error.message || error);
   }
 }
 
@@ -125,6 +135,7 @@ bot.on('text', async (ctx) => {
 
     await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined, 'Готово! Ось підсумок:');
     await sendLongMessage(ctx, summary);
+    await sendAdvice(ctx, summary);
   } catch (error) {
     console.error('Помилка під час генерації підсумку:', error.message || error);
     const details =
