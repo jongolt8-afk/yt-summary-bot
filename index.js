@@ -1,7 +1,7 @@
 require('dotenv').config();
 
 const { Telegraf, TelegramError } = require('telegraf');
-const { extractVideoId, fetchTranscriptText } = require('./lib/youtube');
+const { extractVideoId, fetchTranscriptText, TranscriptError } = require('./lib/youtube');
 const { summarizeTranscript, SummarizeError } = require('./lib/summarize');
 
 const { BOT_TOKEN, ANTHROPIC_API_KEY } = process.env;
@@ -57,13 +57,12 @@ bot.on('text', async (ctx) => {
   try {
     transcriptText = await fetchTranscriptText(videoId);
   } catch (error) {
-    console.error(`Не вдалося отримати транскрипт для ${videoId}:`, error.message || error);
-    await ctx.telegram.editMessageText(
-      ctx.chat.id,
-      statusMessage.message_id,
-      undefined,
-      'На жаль, для цього відео немає доступних субтитрів (ні авторських, ні автоматично згенерованих), тому зробити підсумок неможливо.'
-    );
+    console.error(`Не вдалося отримати транскрипт для ${videoId}:`, error.detail || error.message || error);
+    const reason =
+      error instanceof TranscriptError
+        ? error.message
+        : 'Не вдалося отримати субтитри через непередбачену помилку. Спробуй, будь ласка, пізніше.';
+    await ctx.telegram.editMessageText(ctx.chat.id, statusMessage.message_id, undefined, reason);
     return;
   }
 

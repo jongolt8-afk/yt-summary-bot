@@ -8,14 +8,14 @@
     "node": ">=18"
   },
   "scripts": {
-    "start": "node index.js"
+    "start": "node index.js",
+    "test": "node --test"
   },
   "license": "MIT",
   "dependencies": {
     "@anthropic-ai/sdk": "^0.32.1",
     "dotenv": "^16.4.5",
-    "telegraf": "^4.16.3",
-    "youtube-transcript": "^1.2.1"
+    "telegraf": "^4.16.3"
   },
   "devDependencies": {
     "@railway/cli": "^5.45.10"
